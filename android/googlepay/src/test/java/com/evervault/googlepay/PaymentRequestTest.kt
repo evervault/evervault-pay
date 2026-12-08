@@ -33,6 +33,21 @@ class PaymentRequestTest {
     }
 
     @Test
+    fun `retains the pre-config-batch Config constructor`() {
+        assertNotNull(
+            Config::class.java.getConstructor(
+                String::class.java,
+                String::class.java,
+                List::class.java,
+                List::class.java,
+                BillingAddressConfig::class.java,
+                Boolean::class.javaPrimitiveType,
+                GooglePayAuthorizationConfig::class.java,
+            )
+        )
+    }
+
+    @Test
     fun `retains the pre-priceLabel Transaction constructor`() {
         assertNotNull(
             Transaction::class.java.getConstructor(
@@ -40,6 +55,34 @@ class PaymentRequestTest {
                 String::class.java,
                 Amount::class.java,
                 Array<LineItem>::class.java,
+            )
+        )
+    }
+
+    @Test
+    fun `retains the pre-shippingOptions Transaction constructor`() {
+        assertNotNull(
+            Transaction::class.java.getConstructor(
+                String::class.java,
+                String::class.java,
+                Amount::class.java,
+                Array<LineItem>::class.java,
+                String::class.java,
+            )
+        )
+    }
+
+    @Test
+    fun `retains the pre-shippingAddress Config constructor`() {
+        assertNotNull(
+            Config::class.java.getConstructor(
+                String::class.java,
+                String::class.java,
+                List::class.java,
+                List::class.java,
+                BillingAddressConfig::class.java,
+                Boolean::class.javaPrimitiveType,
+                GooglePayAuthorizationConfig::class.java,
             )
         )
     }
@@ -128,8 +171,16 @@ class PaymentRequestTest {
             .getJSONObject("parameters")
 
     @Test
-    fun `billing address defaults to FULL without a phone number`() {
+    fun `billing address is not collected by default`() {
         val parameters = cardParameters(config)
+
+        assertFalse(parameters.getBoolean("billingAddressRequired"))
+        assertFalse(parameters.has("billingAddressParameters"))
+    }
+
+    @Test
+    fun `an enabled billing address defaults to FULL without a phone number`() {
+        val parameters = cardParameters(config.copy(billingAddress = BillingAddressConfig.Enabled()))
 
         assertTrue(parameters.getBoolean("billingAddressRequired"))
         val billing = parameters.getJSONObject("billingAddressParameters")
@@ -190,6 +241,120 @@ class PaymentRequestTest {
     }
 
     @Test
+    fun `display item types default to LINE_ITEM and are overridable`() {
+        val info = transactionInfo(
+            transaction.copy(
+                lineItems = arrayOf(
+                    LineItem("Shell Jacket", Amount("50.00")),
+                    LineItem("Subtotal", Amount("50.00"), LineItemType.SUBTOTAL),
+                    LineItem("VAT", Amount("4.99"), LineItemType.TAX),
+                    LineItem("Promo", Amount("1.00"), LineItemType.DISCOUNT),
+                    LineItem("Delivery", Amount("0.00"), LineItemType.SHIPPING_OPTION),
+                )
+            )
+        )
+
+        val items = info.getJSONArray("displayItems")
+        assertEquals("LINE_ITEM", items.getJSONObject(0).getString("type"))
+        assertEquals("SUBTOTAL", items.getJSONObject(1).getString("type"))
+        assertEquals("TAX", items.getJSONObject(2).getString("type"))
+        assertEquals("DISCOUNT", items.getJSONObject(3).getString("type"))
+        assertEquals("SHIPPING_OPTION", items.getJSONObject(4).getString("type"))
+    }
+
+    @Test
+    fun `retains the pre-type LineItem constructor`() {
+        assertNotNull(
+            LineItem::class.java.getConstructor(String::class.java, Amount::class.java)
+        )
+    }
+
+    @Test
+    fun `the total price status defaults to FINAL and is overridable`() {
+        assertEquals("FINAL", transactionInfo(transaction).getString("totalPriceStatus"))
+        assertEquals(
+            "ESTIMATED",
+            transactionInfo(transaction.copy(totalPriceStatus = TotalPriceStatus.ESTIMATED))
+                .getString("totalPriceStatus")
+        )
+    }
+
+    @Test
+    fun `the checkout option and transaction id are omitted unless set`() {
+        val info = transactionInfo(transaction)
+
+        assertFalse(info.has("checkoutOption"))
+        assertFalse(info.has("transactionId"))
+    }
+
+    @Test
+    fun `the checkout option and transaction id are sent when set`() {
+        val info = transactionInfo(
+            transaction.copy(
+                checkoutOption = CheckoutOption.COMPLETE_IMMEDIATE_PURCHASE,
+                transactionId = "txn_123",
+            )
+        )
+
+        assertEquals("COMPLETE_IMMEDIATE_PURCHASE", info.getString("checkoutOption"))
+        assertEquals("txn_123", info.getString("transactionId"))
+    }
+
+    @Test
+    fun `an immediate purchase checkout option requires a final total`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            transaction.copy(
+                totalPriceStatus = TotalPriceStatus.ESTIMATED,
+                checkoutOption = CheckoutOption.COMPLETE_IMMEDIATE_PURCHASE,
+            )
+        }
+    }
+
+    @Test
+    fun `retains the pre-totalPriceStatus Transaction constructor`() {
+        assertNotNull(
+            Transaction::class.java.getConstructor(
+                String::class.java,
+                String::class.java,
+                Amount::class.java,
+                Array<LineItem>::class.java,
+                String::class.java,
+            )
+        )
+    }
+
+    @Test
+    fun `prepaid and credit cards are allowed by default and can be refused`() {
+        val default = cardParameters(config)
+        assertFalse(default.has("allowPrepaidCards"))
+        assertFalse(default.has("allowCreditCards"))
+
+        val restricted = cardParameters(
+            config.copy(allowPrepaidCards = false, allowCreditCards = false)
+        )
+        assertFalse(restricted.getBoolean("allowPrepaidCards"))
+        assertFalse(restricted.getBoolean("allowCreditCards"))
+    }
+
+    @Test
+    fun `assurance details are not requested by default`() {
+        assertFalse(cardParameters(config).has("assuranceDetailsRequired"))
+        assertTrue(
+            cardParameters(config.copy(assuranceDetailsRequired = true))
+                .getBoolean("assuranceDetailsRequired")
+        )
+    }
+
+    @Test
+    fun `isReadyToPay carries the existing payment method requirement`() {
+        assertFalse(isReadyToPayRequest(config)!!.has("existingPaymentMethodRequired"))
+        assertTrue(
+            isReadyToPayRequest(config.copy(existingPaymentMethodRequired = true))!!
+                .getBoolean("existingPaymentMethodRequired")
+        )
+    }
+
+    @Test
     fun `the price label takes part in transaction equality`() {
         assertEquals(transaction, transaction.copy())
         assertNotEquals(transaction, transaction.copy(priceLabel = "Subscription"))
@@ -197,6 +362,74 @@ class PaymentRequestTest {
             transaction.copy(priceLabel = "Subscription"),
             transaction.copy(priceLabel = "Donation")
         )
+        assertNotEquals(transaction, transaction.copy(transactionId = "txn_123"))
+        assertNotEquals(
+            transaction,
+            transaction.copy(totalPriceStatus = TotalPriceStatus.ESTIMATED)
+        )
+        assertNotEquals(
+            transaction,
+            transaction.copy(checkoutOption = CheckoutOption.COMPLETE_IMMEDIATE_PURCHASE)
+        )
+    }
+
+    private val shippableTransaction = transaction.copy(
+        shippingOptions = listOf(
+            ShippingOption("standard", "Standard", Amount("5.00")),
+            ShippingOption("express", "Express", Amount("15.00")),
+        ),
+        defaultShippingOptionId = "standard",
+    )
+
+    // Config.googlePayShipping is required whenever Transaction.shippingOptions is set.
+    private val shippingHandlerConfig = config.copy(
+        googlePayShipping = GooglePayShippingConfig(TestShippingHandler::class.java),
+    )
+
+    @Test
+    fun `defaultShippingOptionId must match one of the shipping options`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            transaction.copy(
+                shippingOptions = listOf(ShippingOption("standard", "Standard", Amount("5.00"))),
+                defaultShippingOptionId = "express",
+            )
+        }
+    }
+
+    @Test
+    fun `shipping options must have a non-blank id`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            transaction.copy(
+                shippingOptions = listOf(ShippingOption(" ", "Standard", Amount("5.00"))),
+            )
+        }
+    }
+
+    @Test
+    fun `shipping options must have a non-blank label`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            transaction.copy(
+                shippingOptions = listOf(ShippingOption("standard", " ", Amount("5.00"))),
+            )
+        }
+    }
+
+    @Test
+    fun `shipping option ids must be unique`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            transaction.copy(
+                shippingOptions = listOf(
+                    ShippingOption("standard", "Standard", Amount("5.00")),
+                    ShippingOption("standard", "Express", Amount("15.00")),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `shipping options take part in transaction equality`() {
+        assertEquals(shippableTransaction, shippableTransaction.copy())
+        assertNotEquals(transaction, shippableTransaction)
     }
 
     @Test
@@ -265,6 +498,183 @@ class PaymentRequestTest {
         val json = JSONObject(buildPaymentRequestJson(config, transaction, "Test Merchant"))
 
         assertFalse(json.has("callbackIntents"))
+    }
+
+    @Test
+    fun `shipping address is not collected by default`() {
+        val json = JSONObject(buildPaymentRequestJson(config, transaction, "Test Merchant"))
+
+        assertFalse(json.getBoolean("shippingAddressRequired"))
+        assertFalse(json.has("shippingAddressParameters"))
+    }
+
+    @Test
+    fun `shipping address requests allowed countries and a phone number when configured`() {
+        val json = JSONObject(
+            buildPaymentRequestJson(
+                config.copy(
+                    shippingAddress = ShippingAddressConfig.Enabled(
+                        allowedCountryCodes = listOf("US", "CA"),
+                        phoneNumberRequired = true,
+                    ),
+                ),
+                transaction,
+                "Test Merchant",
+            )
+        )
+
+        assertTrue(json.getBoolean("shippingAddressRequired"))
+        val parameters = json.getJSONObject("shippingAddressParameters")
+        assertTrue(parameters.getBoolean("phoneNumberRequired"))
+        val countries = parameters.getJSONArray("allowedCountryCodes")
+        assertEquals(listOf("US", "CA"), (0 until countries.length()).map { countries.getString(it) })
+    }
+
+    @Test
+    fun `shipping address defaults omit allowedCountryCodes and require no phone number`() {
+        val json = JSONObject(
+            buildPaymentRequestJson(
+                config.copy(shippingAddress = ShippingAddressConfig.Enabled()),
+                transaction,
+                "Test Merchant",
+            )
+        )
+
+        val parameters = json.getJSONObject("shippingAddressParameters")
+        assertFalse(parameters.getBoolean("phoneNumberRequired"))
+        assertFalse(parameters.has("allowedCountryCodes"))
+    }
+
+    @Test
+    fun `building a request fails when shipping options are set without a shipping handler`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            buildPaymentRequestJson(
+                config.copy(shippingAddress = ShippingAddressConfig.Enabled()),
+                shippableTransaction,
+                "Test Merchant",
+            )
+        }
+    }
+
+    @Test
+    fun `building a request fails when a shipping handler is configured without shipping options`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            buildPaymentRequestJson(shippingHandlerConfig, transaction, "Test Merchant")
+        }
+    }
+
+    @Test
+    fun `shipping option is not requested without shippingOptions on the transaction`() {
+        val json = JSONObject(buildPaymentRequestJson(config, transaction, "Test Merchant"))
+
+        assertFalse(json.getBoolean("shippingOptionRequired"))
+        assertFalse(json.has("shippingOptionParameters"))
+    }
+
+    @Test
+    fun `shipping option parameters list every option and the default selection`() {
+        val json = JSONObject(
+            buildPaymentRequestJson(shippingHandlerConfig, shippableTransaction, "Test Merchant")
+        )
+
+        assertTrue(json.getBoolean("shippingOptionRequired"))
+        val parameters = json.getJSONObject("shippingOptionParameters")
+        assertEquals("standard", parameters.getString("defaultSelectedOptionId"))
+        val options = parameters.getJSONArray("shippingOptions")
+        assertEquals(2, options.length())
+        assertEquals("standard", options.getJSONObject(0).getString("id"))
+        assertEquals("Standard", options.getJSONObject(0).getString("label"))
+        assertFalse(options.getJSONObject(0).has("description"))
+    }
+
+    @Test
+    fun `shipping option description is included only when given`() {
+        val json = JSONObject(
+            buildPaymentRequestJson(
+                shippingHandlerConfig,
+                shippableTransaction.copy(
+                    shippingOptions = listOf(
+                        ShippingOption("standard", "Standard", Amount("5.00"), "Arrives in 5-7 days"),
+                    ),
+                    defaultShippingOptionId = "standard",
+                ),
+                "Test Merchant",
+            )
+        )
+
+        val option = json.getJSONObject("shippingOptionParameters")
+            .getJSONArray("shippingOptions")
+            .getJSONObject(0)
+        assertEquals("Arrives in 5-7 days", option.getString("description"))
+    }
+
+    @Test
+    fun `shipping option label is sent exactly as given, since Google Pay has no price field of its own`() {
+        val json = JSONObject(
+            buildPaymentRequestJson(
+                shippingHandlerConfig,
+                shippableTransaction.copy(
+                    shippingOptions = listOf(ShippingOption("express", "Express: €15.00", Amount("15.00"))),
+                    defaultShippingOptionId = "express",
+                ),
+                "Test Merchant",
+            )
+        )
+
+        val label = json.getJSONObject("shippingOptionParameters")
+            .getJSONArray("shippingOptions")
+            .getJSONObject(0)
+            .getString("label")
+        assertEquals("Express: €15.00", label)
+    }
+
+    @Test
+    fun `shipping callbacks compose with inline authorization`() {
+        val json = JSONObject(
+            buildPaymentRequestJson(
+                config.copy(
+                    shippingAddress = ShippingAddressConfig.Enabled(),
+                    googlePayShipping = GooglePayShippingConfig(TestShippingHandler::class.java),
+                    googlePayAuthorization = GooglePayAuthorizationConfig(TestAuthorizationHandler::class.java),
+                ),
+                shippableTransaction,
+                "Test Merchant",
+            )
+        )
+
+        val intents = json.getJSONArray("callbackIntents")
+        assertEquals(
+            listOf("SHIPPING_ADDRESS", "SHIPPING_OPTION", "PAYMENT_AUTHORIZATION"),
+            (0 until intents.length()).map { intents.getString(it) },
+        )
+    }
+
+    @Test
+    fun `shipping options auto-enable address collection even when shippingAddress is Disabled`() {
+        val json = JSONObject(
+            buildPaymentRequestJson(shippingHandlerConfig, shippableTransaction, "Test Merchant")
+        )
+
+        assertTrue(json.getBoolean("shippingAddressRequired"))
+    }
+
+    @Test
+    fun `both shipping callbacks fire even when shippingAddress is Disabled`() {
+        // Address collection auto-enables (see the test above), so both callbacks fire
+        // exactly as they would if shippingAddress had been explicitly Enabled.
+        val json = JSONObject(
+            buildPaymentRequestJson(
+                config.copy(googlePayShipping = GooglePayShippingConfig(TestShippingHandler::class.java)),
+                shippableTransaction,
+                "Test Merchant",
+            )
+        )
+
+        val intents = json.getJSONArray("callbackIntents")
+        assertEquals(
+            listOf("SHIPPING_ADDRESS", "SHIPPING_OPTION"),
+            (0 until intents.length()).map { intents.getString(it) },
+        )
     }
 
     @Test

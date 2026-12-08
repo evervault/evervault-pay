@@ -50,6 +50,7 @@ public struct EvervaultPaymentViewRepresentable: UIViewRepresentable {
     /// Called when the sheet is dismissed
     private var onResultCallback: (_ result: Result<Void, EvervaultError>) -> Void
     private var onShippingAddressChangeCallback: ((_ shippingContact: PKContact) -> [SummaryItem])?
+    private var onShippingContactChangeCallback: ((_ shippingContact: PKContact) -> PKPaymentRequestShippingContactUpdate)?
     private var onPaymentMethodChangeCallback: ((_ paymentMethod: PKPaymentMethod) -> PKPaymentRequestPaymentMethodUpdate)?
     private var onCouponCodeChangeCallback: ((_ couponCode: String) -> PKPaymentRequestCouponCodeUpdate)?
     private var onShippingMethodChangeCallback: ((_ shippingMethod: PKShippingMethod) -> PKPaymentRequestShippingMethodUpdate)?
@@ -71,11 +72,7 @@ public struct EvervaultPaymentViewRepresentable: UIViewRepresentable {
     }
 
     public static func supportsDisbursements() -> Bool {
-        if #available(iOS 17.0, *) {
-            return PKPaymentAuthorizationViewController.supportsDisbursements()
-        } else {
-            return false
-        }
+        return EvervaultPaymentView.supportsDisbursements()
     }
 
     // MARK: UIViewRepresentable
@@ -96,7 +93,9 @@ public struct EvervaultPaymentViewRepresentable: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: EvervaultPaymentView, context: Context) {
-        // You could update merchantIdentifier/transaction here if you expose setters
+        uiView.appUuid = appUuid
+        uiView.appleMerchantIdentifier = appleMerchantIdentifier
+        uiView.transaction = transaction
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -144,6 +143,10 @@ public struct EvervaultPaymentViewRepresentable: UIViewRepresentable {
         }
 
         nonisolated public func evervaultPaymentView(_ view: EvervaultPaymentView, didSelectShippingContact contact: PKContact) async -> PKPaymentRequestShippingContactUpdate? {
+            if let handler = await self.parent.onShippingContactChangeCallback {
+                return handler(contact)
+            }
+
             if let handler = await self.parent.onShippingAddressChangeCallback {
                 let updatedLineItems = handler(contact)
                 return PKPaymentRequestShippingContactUpdate(
@@ -188,9 +191,9 @@ public struct EvervaultPaymentViewRepresentable: UIViewRepresentable {
             }
         }
         
-        // Only `OneOffPaymentTransaction` models `shippingMethods` — recurring and
-        // disbursement transactions have no defined semantics for a selectable
-        // shipping surcharge, so they always return `[]`.
+        // Only `OneOffPaymentTransaction` models `shippingMethods`.
+        // Recurring, disbursement, and automatic reload transactions have no defined semantics
+        // for a selectable shipping surcharge, so they always return `[]`.
         private func getShippingMethods(transaction: Transaction) -> [PKShippingMethod] {
             switch transaction {
                 case .oneOffPayment(let paymentRequest):
@@ -199,22 +202,38 @@ public struct EvervaultPaymentViewRepresentable: UIViewRepresentable {
                     return []
                 case .disbursement(_):
                     return []
+                default:
+                    // Covers .automaticReload, which can't be named directly here since it's
+                    // gated to iOS 16+ while this switch compiles at the package's iOS 15 minimum.
+                    return []
             }
         }
     }
 
+    /// Called after the user taps the Apple Pay button, but before the sheet is presented, letting you modify the transaction in-place.
     public func prepareTransaction(_ action: @escaping (inout Transaction) -> Void) -> EvervaultPaymentViewRepresentable {
         var copy = self
         copy.prepareTransactionCallback = action
         return copy
     }
 
+    @available(*, deprecated, message: "Use the onShippingAddressChange(_:) overload returning PKPaymentRequestShippingContactUpdate instead. Returning [SummaryItem] can't represent PKAutomaticReloadPaymentSummaryItem.thresholdAmount or a per-region PKRecurringPaymentRequest update.")
     public func onShippingAddressChange(_ action: @escaping (PKContact) -> [SummaryItem]) -> EvervaultPaymentViewRepresentable {
         var copy = self
         copy.onShippingAddressChangeCallback = action
         return copy
     }
 
+    /// Called when the buyer changes their shipping address on the Apple Pay sheet. 
+    /// Return the update directly so you retain full control over its summary items (e.g. `PKAutomaticReloadPaymentSummaryItem.thresholdAmount`) 
+    /// and, for recurring/automatic-reload transactions, `recurringPaymentRequest`/`automaticReloadPaymentRequest`.
+    public func onShippingAddressChange(_ action: @escaping (PKContact) -> PKPaymentRequestShippingContactUpdate) -> EvervaultPaymentViewRepresentable {
+        var copy = self
+        copy.onShippingContactChangeCallback = action
+        return copy
+    }
+
+    /// Called when the buyer selects or changes their payment method (e.g. switching cards) on the Apple Pay sheet.
     public func onPaymentMethodChange(_ action: @escaping (PKPaymentMethod) -> PKPaymentRequestPaymentMethodUpdate) -> EvervaultPaymentViewRepresentable {
         var copy = self
         copy.onPaymentMethodChangeCallback = action

@@ -13,7 +13,7 @@ kotlin {
 }
 
 group = "com.evervault.payments" // Maven group ID
-version = "android-v0.0.30" // Bump per release
+version = "android-v1.1.0" // Bump per release
 
 android {
     namespace = "com.evervault.payments"
@@ -127,6 +127,7 @@ dependencies {
     testImplementation(libs.junit)
     // android.jar stubs org.json, so unit tests need a real implementation.
     testImplementation(libs.json)
+    testImplementation(libs.jsonassert)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

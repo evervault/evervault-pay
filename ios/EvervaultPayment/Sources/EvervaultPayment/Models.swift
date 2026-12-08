@@ -41,11 +41,38 @@ public struct ApplePayCard: Codable, Sendable, Equatable {
     public let country: String?
     public let currency: String?
     public let issuer: String?
+    public let lastFour: String?
+    public let displayName: String?
+
+    /// Retains the memberwise initializer signature from before `lastFour`/`displayName` were added.
+    init(brand: String?, funding: String?, segment: String?, country: String?, currency: String?, issuer: String?, lastFour: String? = nil, displayName: String? = nil) {
+        self.brand = brand
+        self.funding = funding
+        self.segment = segment
+        self.country = country
+        self.currency = currency
+        self.issuer = issuer
+        self.lastFour = lastFour
+        self.displayName = displayName
+    }
+
+    /// Returns a copy with `displayName` set, and `lastFour` derived from it (e.g. "Visa 1234" -> "1234").
+    /// Leaves the backend-sourced fields untouched.
+    func withCardDisplayDetails(from displayName: String?) -> ApplePayCard {
+        ApplePayCard(brand: brand, funding: funding, segment: segment, country: country, currency: currency, issuer: issuer, lastFour: extractLastFour(from: displayName), displayName: displayName)
+    }
 }
 
 private func nilIfEmpty(_ value: String?) -> String? {
     guard let value, !value.isEmpty else { return nil }
     return value
+}
+
+/// Extracts the trailing 4 digits from Apple Pay's `PKPaymentMethod.displayName` (e.g. "Visa 1234").
+/// Apple Pay has no separate "card details" source, so this is the only place these digits can come from.
+func extractLastFour(from displayName: String?) -> String? {
+    guard let displayName, let match = displayName.range(of: "\\d{4}$", options: .regularExpression) else { return nil }
+    return String(displayName[match])
 }
 
 public struct ApplePayPostalAddress: Codable, Sendable, Equatable {
@@ -198,8 +225,10 @@ public enum ApplePayTransactionType: String, Codable, Sendable, Equatable {
     case oneOff
     case recurring
     case disbursement
+    case automaticReload
+    case deferred
 
-    init(_ transaction: Transaction) {
+    init(_ transaction: Transaction) throws {
         switch transaction {
         case .oneOffPayment:
             self = .oneOff
@@ -207,6 +236,14 @@ public enum ApplePayTransactionType: String, Codable, Sendable, Equatable {
             self = .recurring
         case .disbursement:
             self = .disbursement
+        default:
+            if #available(iOS 16.0, *), case .automaticReload = transaction {
+                self = .automaticReload
+            } else if #available(iOS 16.4, *), case .deferredPayment = transaction {
+                self = .deferred
+            } else {
+                throw EvervaultError.UnsupportedVersionError
+            }
         }
     }
 }
@@ -236,10 +273,12 @@ public struct ApplePayResponse: Codable, Sendable, Equatable {
         self.transactionType = transactionType
     }
 
-    func enriched(billingContact: ApplePayContact?, shippingContact: ApplePayContact?, transactionType: ApplePayTransactionType) -> ApplePayResponse {
+    /// - Parameter displayName: Apple Pay's `PKPaymentMethod.displayName`. Sets `card.displayName` and,
+    ///   since Apple Pay exposes no separate card-details field, is also the source `card.lastFour` is derived from.
+    func enriched(billingContact: ApplePayContact?, shippingContact: ApplePayContact?, transactionType: ApplePayTransactionType, displayName: String?) -> ApplePayResponse {
         ApplePayResponse(
             networkToken: networkToken,
-            card: card,
+            card: card.withCardDisplayDetails(from: displayName),
             cryptogram: cryptogram,
             eci: eci,
             paymentDataType: paymentDataType,
@@ -420,13 +459,15 @@ public struct RecurringPaymentTransaction {
     /// Restrict payments to cards issued in these ISO 3166 country codes.
     public var supportedCountries: Set<String>?
 
-    public init(country: String, currency: String, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, regularBilling: PKRecurringPaymentSummaryItem, managementURL: URL, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil, applicationData: Data? = nil, supportedCountries: Set<String>? = nil) throws {
+    public init(country: String, currency: String, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, regularBilling: PKRecurringPaymentSummaryItem, managementURL: URL, trialBilling: PKRecurringPaymentSummaryItem? = nil, billingAgreement: String? = nil, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil, applicationData: Data? = nil, supportedCountries: Set<String>? = nil) throws {
         self.country = country
         self.currency = currency
         self.paymentSummaryItems = paymentSummaryItems
         self.paymentDescription = paymentDescription
         self.regularBilling = regularBilling
         self.managementURL = managementURL
+        self.trialBilling = trialBilling
+        self.billingAgreement = billingAgreement
         self.requestPayerDetails = requestPayerDetails
         self.supportsCouponCode = supportsCouponCode
         self.couponCode = couponCode
@@ -439,13 +480,15 @@ public struct RecurringPaymentTransaction {
     }
 
     @available(iOS 16.0, *)
-    public init(country: Locale.Region, currency: Locale.Currency, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, regularBilling: PKRecurringPaymentSummaryItem, managementURL: URL, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil, applicationData: Data? = nil, supportedCountries: Set<String>? = nil) throws {
+    public init(country: Locale.Region, currency: Locale.Currency, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, regularBilling: PKRecurringPaymentSummaryItem, managementURL: URL, trialBilling: PKRecurringPaymentSummaryItem? = nil, billingAgreement: String? = nil, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil, applicationData: Data? = nil, supportedCountries: Set<String>? = nil) throws {
         self.country = country.identifier
         self.currency = currency.identifier
         self.paymentSummaryItems = paymentSummaryItems
         self.paymentDescription = paymentDescription
         self.regularBilling = regularBilling
         self.managementURL = managementURL
+        self.trialBilling = trialBilling
+        self.billingAgreement = billingAgreement
         self.requestPayerDetails = requestPayerDetails
         self.supportsCouponCode = supportsCouponCode
         self.couponCode = couponCode
@@ -465,16 +508,165 @@ public struct RecurringPaymentTransaction {
     }
 }
 
+public struct AutomaticReloadPaymentTransaction {
+    public var country: String
+    public var currency: String
+    public var paymentSummaryItems: [SummaryItem]
+    public var paymentDescription: String
+    public var automaticReloadBilling: SummaryItem
+    public var automaticReloadThresholdAmount: Amount?
+    public var managementURL: URL
+    public var billingAgreement: String?
+    public var requestPayerDetails: Set<ContactField>
+    public var supportsCouponCode: Bool
+    public var couponCode: String?
+    public var shippingType: PKShippingType
+    public var requiredShippingContactFields: Set<ContactField>
+    public var billingContact: ApplePayPaymentContact?
+    public var shippingContact: ApplePayPaymentContact?
+
+    public init(country: String, currency: String, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, automaticReloadBilling: SummaryItem, automaticReloadThresholdAmount: Amount? = nil, managementURL: URL, billingAgreement: String? = nil, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil) throws {
+        self.country = country
+        self.currency = currency
+        self.paymentSummaryItems = paymentSummaryItems
+        self.paymentDescription = paymentDescription
+        self.automaticReloadBilling = automaticReloadBilling
+        self.automaticReloadThresholdAmount = automaticReloadThresholdAmount
+        self.managementURL = managementURL
+        self.billingAgreement = billingAgreement
+        self.requestPayerDetails = requestPayerDetails
+        self.supportsCouponCode = supportsCouponCode
+        self.couponCode = couponCode
+        self.shippingType = shippingType
+        self.requiredShippingContactFields = requiredShippingContactFields
+        self.billingContact = billingContact
+        self.shippingContact = shippingContact
+    }
+
+    @available(iOS 16.0, *)
+    public init(country: Locale.Region, currency: Locale.Currency, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, automaticReloadBilling: SummaryItem, automaticReloadThresholdAmount: Amount? = nil, managementURL: URL, billingAgreement: String? = nil, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil) throws {
+        self.country = country.identifier
+        self.currency = currency.identifier
+        self.paymentSummaryItems = paymentSummaryItems
+        self.paymentDescription = paymentDescription
+        self.automaticReloadBilling = automaticReloadBilling
+        self.automaticReloadThresholdAmount = automaticReloadThresholdAmount
+        self.managementURL = managementURL
+        self.billingAgreement = billingAgreement
+        self.requestPayerDetails = requestPayerDetails
+        self.supportsCouponCode = supportsCouponCode
+        self.couponCode = couponCode
+        self.shippingType = shippingType
+        self.requiredShippingContactFields = requiredShippingContactFields
+        self.billingContact = billingContact
+        self.shippingContact = shippingContact
+
+        guard currency.isISOCurrency else {
+            throw EvervaultError.InvalidCurrencyError
+        }
+        guard country.isISORegion else {
+            throw EvervaultError.InvalidCountryError
+        }
+    }
+}
+
+/// A "pay later" transaction, e.g. a booking deposit charged now with the balance
+/// deferred to a later date. `deferredBilling.deferredDate` is the date the balance
+/// itself is billed.
+public struct DeferredPaymentTransaction {
+    public var country: String
+    public var currency: String
+    public var paymentSummaryItems: [SummaryItem]
+    public var paymentDescription: String
+    public var deferredBilling: PKDeferredPaymentSummaryItem
+    public var managementURL: URL
+    public var billingAgreement: String?
+    public var tokenNotificationURL: URL?
+    public var freeCancellationDate: Date?
+    public var freeCancellationDateTimeZone: TimeZone?
+    public var requestPayerDetails: Set<ContactField>
+    public var supportsCouponCode: Bool
+    public var couponCode: String?
+    public var shippingType: PKShippingType
+    public var requiredShippingContactFields: Set<ContactField>
+    public var billingContact: ApplePayPaymentContact?
+    public var shippingContact: ApplePayPaymentContact?
+
+    public init(country: String, currency: String, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, deferredBilling: PKDeferredPaymentSummaryItem, managementURL: URL, billingAgreement: String? = nil, tokenNotificationURL: URL? = nil, freeCancellationDate: Date? = nil, freeCancellationDateTimeZone: TimeZone? = nil, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil) throws {
+        self.country = country
+        self.currency = currency
+        self.paymentSummaryItems = paymentSummaryItems
+        self.paymentDescription = paymentDescription
+        self.deferredBilling = deferredBilling
+        self.managementURL = managementURL
+        self.billingAgreement = billingAgreement
+        self.tokenNotificationURL = tokenNotificationURL
+        self.freeCancellationDate = freeCancellationDate
+        self.freeCancellationDateTimeZone = freeCancellationDateTimeZone
+        self.requestPayerDetails = requestPayerDetails
+        self.supportsCouponCode = supportsCouponCode
+        self.couponCode = couponCode
+        self.shippingType = shippingType
+        self.requiredShippingContactFields = requiredShippingContactFields
+        self.billingContact = billingContact
+        self.shippingContact = shippingContact
+
+        guard (freeCancellationDate == nil) == (freeCancellationDateTimeZone == nil) else {
+            throw EvervaultError.InvalidTransactionError
+        }
+    }
+
+    @available(iOS 16.0, *)
+    public init(country: Locale.Region, currency: Locale.Currency, paymentSummaryItems: [SummaryItem] = [], paymentDescription: String, deferredBilling: PKDeferredPaymentSummaryItem, managementURL: URL, billingAgreement: String? = nil, tokenNotificationURL: URL? = nil, freeCancellationDate: Date? = nil, freeCancellationDateTimeZone: TimeZone? = nil, requestPayerDetails: Set<ContactField> = [], supportsCouponCode: Bool = false, couponCode: String? = nil, billingContact: ApplePayPaymentContact? = nil, shippingType: PKShippingType = .shipping, requiredShippingContactFields: Set<ContactField> = [], shippingContact: ApplePayPaymentContact? = nil) throws {
+        self.country = country.identifier
+        self.currency = currency.identifier
+        self.paymentSummaryItems = paymentSummaryItems
+        self.paymentDescription = paymentDescription
+        self.deferredBilling = deferredBilling
+        self.managementURL = managementURL
+        self.billingAgreement = billingAgreement
+        self.tokenNotificationURL = tokenNotificationURL
+        self.freeCancellationDate = freeCancellationDate
+        self.freeCancellationDateTimeZone = freeCancellationDateTimeZone
+        self.requestPayerDetails = requestPayerDetails
+        self.supportsCouponCode = supportsCouponCode
+        self.couponCode = couponCode
+        self.shippingType = shippingType
+        self.requiredShippingContactFields = requiredShippingContactFields
+        self.billingContact = billingContact
+        self.shippingContact = shippingContact
+
+        guard (freeCancellationDate == nil) == (freeCancellationDateTimeZone == nil) else {
+            throw EvervaultError.InvalidTransactionError
+        }
+        guard currency.isISOCurrency else {
+            throw EvervaultError.InvalidCurrencyError
+        }
+        guard country.isISORegion else {
+            throw EvervaultError.InvalidCountryError
+        }
+    }
+}
+
 public enum Transaction {
     case oneOffPayment(OneOffPaymentTransaction)
     case disbursement(DisbursementTransaction)
     case recurringPayment(RecurringPaymentTransaction)
+    // Not @available-gated. Swift disallows @available on enum cases with an associated
+    // value, and AutomaticReloadPaymentTransaction itself is safe to construct pre-iOS 16.
+    // The iOS 16+ requirement is enforced when we actually build/present the PassKit request.
+    case automaticReload(AutomaticReloadPaymentTransaction)
+    // Same reasoning as .automaticReload above - DeferredPaymentTransaction is safe to
+    // construct pre-iOS 16.4 (PKDeferredPaymentSummaryItem itself is iOS 15+), so only the
+    // build/present step needs the iOS 16.4 gate that PKDeferredPaymentRequest actually requires.
+    case deferredPayment(DeferredPaymentTransaction)
 }
 
 struct ApplePayTokenHeader: Codable {
     let publicKeyHash: String
     let ephemeralPublicKey: String
     let transactionId: String
+    let applicationData: String?
 }
 
 struct ApplePayToken: Codable {

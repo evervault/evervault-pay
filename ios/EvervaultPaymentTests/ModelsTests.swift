@@ -202,7 +202,7 @@ final class ApplePayTransactionTypeTests: XCTestCase {
             paymentSummaryItems: [SummaryItem(label: "Total", amount: Amount("10.00"))]
         ))
 
-        XCTAssertEqual(ApplePayTransactionType(transaction), .oneOff)
+        XCTAssertEqual(try ApplePayTransactionType(transaction), .oneOff)
     }
 
     func testMapsRecurringPayment() throws {
@@ -214,7 +214,7 @@ final class ApplePayTransactionTypeTests: XCTestCase {
             managementURL: URL(string: "https://example.com/manage")!
         ))
 
-        XCTAssertEqual(ApplePayTransactionType(transaction), .recurring)
+        XCTAssertEqual(try ApplePayTransactionType(transaction), .recurring)
     }
 
     func testMapsDisbursement() throws {
@@ -227,7 +227,31 @@ final class ApplePayTransactionTypeTests: XCTestCase {
             merchantCapability: .capability3DS
         ))
 
-        XCTAssertEqual(ApplePayTransactionType(transaction), .disbursement)
+        XCTAssertEqual(try ApplePayTransactionType(transaction), .disbursement)
+    }
+
+    func testMapsAutomaticReloadPayment() throws {
+        let transaction = Transaction.automaticReload(try AutomaticReloadPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Gift Card Reload",
+            automaticReloadBilling: SummaryItem(label: "Reload", amount: Amount("20.00")),
+            managementURL: URL(string: "https://example.com/manage")!
+        ))
+
+        XCTAssertEqual(try ApplePayTransactionType(transaction), .automaticReload)
+    }
+
+    func testMapsDeferredPayment() throws {
+        let transaction = Transaction.deferredPayment(try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
+            managementURL: URL(string: "https://example.com/manage")!
+        ))
+
+        XCTAssertEqual(try ApplePayTransactionType(transaction), .deferred)
     }
 }
 
@@ -291,6 +315,8 @@ final class TransactionPrefillFieldsTests: XCTestCase {
         XCTAssertNil(transaction.shippingContact)
         XCTAssertEqual(transaction.shippingType, .shipping)
         XCTAssertTrue(transaction.requiredShippingContactFields.isEmpty)
+        XCTAssertNil(transaction.billingAgreement)
+        XCTAssertNil(transaction.trialBilling)
     }
 
     func testRecurringStoresProvidedBillingShippingAndShippingFields() throws {
@@ -299,6 +325,82 @@ final class TransactionPrefillFieldsTests: XCTestCase {
             currency: "EUR",
             paymentDescription: "Subscription",
             regularBilling: PKRecurringPaymentSummaryItem(label: "Monthly", amount: NSDecimalNumber(string: "10.00")),
+            managementURL: URL(string: "https://example.com/manage")!,
+            trialBilling: PKRecurringPaymentSummaryItem(label: "Trial", amount: NSDecimalNumber(string: "0.00")),
+            billingAgreement: "https://example.com/billing-agreement",
+            billingContact: makeBillingContact(),
+            shippingType: .delivery,
+            requiredShippingContactFields: [.postalAddress],
+            shippingContact: makeShippingContact()
+        )
+
+        XCTAssertEqual(transaction.billingContact?.givenName, "John")
+        XCTAssertEqual(transaction.shippingContact?.givenName, "Jane")
+        XCTAssertEqual(transaction.shippingType, .delivery)
+        XCTAssertEqual(transaction.requiredShippingContactFields, [.postalAddress])
+        XCTAssertEqual(transaction.billingAgreement, "https://example.com/billing-agreement")
+        XCTAssertEqual(transaction.trialBilling?.label, "Trial")
+        XCTAssertEqual(transaction.trialBilling?.amount, NSDecimalNumber(string: "0.00"))
+    }
+
+    func testAutomaticReloadDefaultsBillingContactAndShippingFieldsToNilOrEmpty() throws {
+        let transaction = try AutomaticReloadPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Gift Card Reload",
+            automaticReloadBilling: SummaryItem(label: "Reload", amount: Amount("20.00")),
+            managementURL: URL(string: "https://example.com/manage")!
+        )
+
+        XCTAssertNil(transaction.billingContact)
+        XCTAssertNil(transaction.shippingContact)
+        XCTAssertEqual(transaction.shippingType, .shipping)
+        XCTAssertTrue(transaction.requiredShippingContactFields.isEmpty)
+        XCTAssertNil(transaction.billingAgreement)
+    }
+
+    func testAutomaticReloadStoresProvidedBillingShippingAndShippingFields() throws {
+        let transaction = try AutomaticReloadPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Gift Card Reload",
+            automaticReloadBilling: SummaryItem(label: "Reload", amount: Amount("20.00")),
+            managementURL: URL(string: "https://example.com/manage")!,
+            billingAgreement: "https://example.com/billing-agreement",
+            billingContact: makeBillingContact(),
+            shippingType: .delivery,
+            requiredShippingContactFields: [.postalAddress],
+            shippingContact: makeShippingContact()
+        )
+
+        XCTAssertEqual(transaction.billingContact?.givenName, "John")
+        XCTAssertEqual(transaction.shippingContact?.givenName, "Jane")
+        XCTAssertEqual(transaction.shippingType, .delivery)
+        XCTAssertEqual(transaction.requiredShippingContactFields, [.postalAddress])
+        XCTAssertEqual(transaction.billingAgreement, "https://example.com/billing-agreement")
+    }
+
+    func testDeferredDefaultsBillingContactAndShippingFieldsToNilOrEmpty() throws {
+        let transaction = try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
+            managementURL: URL(string: "https://example.com/manage")!
+        )
+
+        XCTAssertNil(transaction.billingContact)
+        XCTAssertNil(transaction.shippingContact)
+        XCTAssertEqual(transaction.shippingType, .shipping)
+        XCTAssertTrue(transaction.requiredShippingContactFields.isEmpty)
+    }
+
+    func testDeferredStoresProvidedBillingShippingAndShippingFields() throws {
+        let transaction = try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
             managementURL: URL(string: "https://example.com/manage")!,
             billingContact: makeBillingContact(),
             shippingType: .delivery,
@@ -310,6 +412,66 @@ final class TransactionPrefillFieldsTests: XCTestCase {
         XCTAssertEqual(transaction.shippingContact?.givenName, "Jane")
         XCTAssertEqual(transaction.shippingType, .delivery)
         XCTAssertEqual(transaction.requiredShippingContactFields, [.postalAddress])
+    }
+}
+
+final class DeferredPaymentTransactionValidationTests: XCTestCase {
+    func testThrowsWhenOnlyFreeCancellationDateIsSet() {
+        XCTAssertThrowsError(try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
+            managementURL: URL(string: "https://example.com/manage")!,
+            freeCancellationDate: Date()
+        )) { error in
+            guard case EvervaultError.InvalidTransactionError = error else {
+                return XCTFail("Expected InvalidTransactionError, got \(error)")
+            }
+        }
+    }
+
+    func testThrowsWhenOnlyFreeCancellationDateTimeZoneIsSet() {
+        XCTAssertThrowsError(try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
+            managementURL: URL(string: "https://example.com/manage")!,
+            freeCancellationDateTimeZone: TimeZone(identifier: "Europe/Dublin")
+        )) { error in
+            guard case EvervaultError.InvalidTransactionError = error else {
+                return XCTFail("Expected InvalidTransactionError, got \(error)")
+            }
+        }
+    }
+
+    func testAllowsBothFreeCancellationFieldsSetTogether() throws {
+        let transaction = try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
+            managementURL: URL(string: "https://example.com/manage")!,
+            freeCancellationDate: Date(),
+            freeCancellationDateTimeZone: TimeZone(identifier: "Europe/Dublin")
+        )
+
+        XCTAssertNotNil(transaction.freeCancellationDate)
+        XCTAssertNotNil(transaction.freeCancellationDateTimeZone)
+    }
+
+    func testAllowsNeitherFreeCancellationFieldSet() throws {
+        let transaction = try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
+            managementURL: URL(string: "https://example.com/manage")!
+        )
+
+        XCTAssertNil(transaction.freeCancellationDate)
+        XCTAssertNil(transaction.freeCancellationDateTimeZone)
     }
 }
 
@@ -491,33 +653,70 @@ final class ApplePayResponseEnrichedTests: XCTestCase {
         let billingContact = ApplePayContact(makeContact(givenName: "John"))
         let shippingContact = ApplePayContact(makeContact(givenName: "Jane"))
 
-        let enriched = base.enriched(billingContact: billingContact, shippingContact: shippingContact, transactionType: .oneOff)
+        let enriched = base.enriched(billingContact: billingContact, shippingContact: shippingContact, transactionType: .oneOff, displayName: "Visa 1234")
 
         XCTAssertEqual(enriched.networkToken, base.networkToken)
-        XCTAssertEqual(enriched.card, base.card)
         XCTAssertEqual(enriched.cryptogram, base.cryptogram)
         XCTAssertEqual(enriched.eci, base.eci)
         XCTAssertEqual(enriched.paymentDataType, base.paymentDataType)
         XCTAssertEqual(enriched.deviceManufacturerIdentifier, base.deviceManufacturerIdentifier)
         XCTAssertEqual(enriched.transactionId, base.transactionId)
 
+        XCTAssertEqual(enriched.card.brand, base.card.brand)
+        XCTAssertEqual(enriched.card.funding, base.card.funding)
+        XCTAssertEqual(enriched.card.segment, base.card.segment)
+        XCTAssertEqual(enriched.card.country, base.card.country)
+        XCTAssertEqual(enriched.card.currency, base.card.currency)
+        XCTAssertEqual(enriched.card.issuer, base.card.issuer)
+
         XCTAssertNil(base.billingContact)
         XCTAssertNil(base.shippingContact)
         XCTAssertNil(base.transactionType)
+        XCTAssertNil(base.card.displayName)
+        XCTAssertNil(base.card.lastFour)
 
         XCTAssertEqual(enriched.billingContact?.givenName, "John")
         XCTAssertEqual(enriched.shippingContact?.givenName, "Jane")
         XCTAssertEqual(enriched.transactionType, .oneOff)
+        XCTAssertEqual(enriched.card.displayName, "Visa 1234")
+        XCTAssertEqual(enriched.card.lastFour, "1234")
     }
 
     func testEnrichedWithNilContactsKeepsThemNil() {
         let base = makeBaseResponse()
 
-        let enriched = base.enriched(billingContact: nil, shippingContact: nil, transactionType: .disbursement)
+        let enriched = base.enriched(billingContact: nil, shippingContact: nil, transactionType: .disbursement, displayName: nil)
 
         XCTAssertNil(enriched.billingContact)
         XCTAssertNil(enriched.shippingContact)
         XCTAssertEqual(enriched.transactionType, .disbursement)
+    }
+
+    func testEnrichedWithNilDisplayNameLeavesCardDisplayFieldsNil() {
+        let base = makeBaseResponse()
+
+        let enriched = base.enriched(billingContact: nil, shippingContact: nil, transactionType: .oneOff, displayName: nil)
+
+        XCTAssertNil(enriched.card.displayName)
+        XCTAssertNil(enriched.card.lastFour)
+    }
+}
+
+final class ExtractLastFourTests: XCTestCase {
+    func testMatchesTrailingFourDigits() {
+        XCTAssertEqual(extractLastFour(from: "Visa 1234"), "1234")
+    }
+
+    func testReturnsNilWhenNoDigitsPresent() {
+        XCTAssertNil(extractLastFour(from: "Visa"))
+    }
+
+    func testReturnsNilWhenDigitsAreNotAtTheEnd() {
+        XCTAssertNil(extractLastFour(from: "1234 Visa"))
+    }
+
+    func testReturnsNilForNilInput() {
+        XCTAssertNil(extractLastFour(from: nil))
     }
 }
 
@@ -863,9 +1062,7 @@ final class CouponCodeDelegateTests: XCTestCase {
         ])
     }
 
-    // Regression test: regularBilling and trialBilling are stored on the model as the real
-    // PassKit types (no reconstruction needed), so it's easy for the fallback to forget to
-    // append them too - which is exactly what happens today.
+    // Regression test. Easy to forget to append regularBilling and trialBilling to the fallback's summary items.
     func testFallsBackToSummaryItemsIncludingRegularAndTrialBillingForRecurringPayment() async throws {
         let spy = SpyDelegate()
         let transaction = Transaction.recurringPayment(try RecurringPaymentTransaction(
@@ -890,15 +1087,15 @@ final class CouponCodeDelegateTests: XCTestCase {
 
     func testFallsBackToSummaryItemsIncludingTrialBillingWhenSetForRecurringPayment() async throws {
         let spy = SpyDelegate()
-        var recurringTransaction = try RecurringPaymentTransaction(
+        let recurringTransaction = try RecurringPaymentTransaction(
             country: "IE",
             currency: "EUR",
             paymentSummaryItems: [SummaryItem(label: "Total", amount: Amount("10.00"))],
             paymentDescription: "Subscription",
             regularBilling: PKRecurringPaymentSummaryItem(label: "Monthly", amount: NSDecimalNumber(string: "9.99")),
-            managementURL: URL(string: "https://example.com/manage")!
+            managementURL: URL(string: "https://example.com/manage")!,
+            trialBilling: PKRecurringPaymentSummaryItem(label: "Free Trial", amount: NSDecimalNumber(string: "0.00"))
         )
-        recurringTransaction.trialBilling = PKRecurringPaymentSummaryItem(label: "Free Trial", amount: NSDecimalNumber(string: "0.00"))
         let view = makeViewForDispositionTests(delegate: spy, transaction: .recurringPayment(recurringTransaction))
         // didChangeCouponCodeHandler left unset - exercises the SDK's getPaymentSummaryItems() fallback.
 
@@ -912,9 +1109,7 @@ final class CouponCodeDelegateTests: XCTestCase {
         ])
     }
 
-    // Regression test: disbursementItem is stored on the model as a plain SummaryItem (reconstructed
-    // into a PKDisbursementSummaryItem in buildPaymentRequest), so it's easy for the fallback to
-    // forget to append it too - which is exactly what happens today.
+    // Regression test. Easy to forget to append disbursementItem to the fallback's summary items.
     func testFallsBackToSummaryItemsIncludingDisbursementItemForDisbursement() async throws {
         let spy = SpyDelegate()
         let transaction = Transaction.disbursement(try DisbursementTransaction(
@@ -934,6 +1129,29 @@ final class CouponCodeDelegateTests: XCTestCase {
         XCTAssertEqual(result.paymentSummaryItems.map(\.amount), [
             NSDecimalNumber(string: "10.00"),
             NSDecimalNumber(string: "10.00")
+        ])
+    }
+
+    // Regression test. Easy to forget to append the reload line item to the fallback's summary items.
+    func testFallsBackToSummaryItemsIncludingReloadLineItemForAutomaticReload() async throws {
+        let spy = SpyDelegate()
+        let transaction = Transaction.automaticReload(try AutomaticReloadPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentSummaryItems: [SummaryItem(label: "Total", amount: Amount("10.00"))],
+            paymentDescription: "Gift Card Reload",
+            automaticReloadBilling: SummaryItem(label: "Reload", amount: Amount("20.00")),
+            managementURL: URL(string: "https://example.com/manage")!
+        ))
+        let view = makeViewForDispositionTests(delegate: spy, transaction: transaction)
+        // didChangeCouponCodeHandler left unset - exercises the SDK's getPaymentSummaryItems() fallback.
+
+        let result = await view.paymentAuthorizationViewController(makeAuthorizationController(), didChangeCouponCode: "SAVE20")
+
+        XCTAssertEqual(result.paymentSummaryItems.map(\.label), ["Total", "Reload"])
+        XCTAssertEqual(result.paymentSummaryItems.map(\.amount), [
+            NSDecimalNumber(string: "10.00"),
+            NSDecimalNumber(string: "20.00")
         ])
     }
 
@@ -959,6 +1177,30 @@ final class CouponCodeDelegateTests: XCTestCase {
             NSDecimalNumber(string: "10.00"),
             NSDecimalNumber(string: "1.00"),
             NSDecimalNumber(string: "10.00")
+        ])
+    }
+
+    // Same regression, for deferred payments: the deferred billing item is stored on the model as
+    // the real PassKit type already, but the fallback path still needs to remember to append it.
+    func testFallsBackToSummaryItemsIncludingDeferredBillingLineItemForDeferredPayment() async throws {
+        let spy = SpyDelegate()
+        let transaction = Transaction.deferredPayment(try DeferredPaymentTransaction(
+            country: "IE",
+            currency: "EUR",
+            paymentSummaryItems: [SummaryItem(label: "Total", amount: Amount("10.00"))],
+            paymentDescription: "Hotel Reservation Deposit",
+            deferredBilling: PKDeferredPaymentSummaryItem(label: "Balance", amount: NSDecimalNumber(string: "100.00")),
+            managementURL: URL(string: "https://example.com/manage")!
+        ))
+        let view = makeViewForDispositionTests(delegate: spy, transaction: transaction)
+        // didChangeCouponCodeHandler left unset - exercises the SDK's getPaymentSummaryItems() fallback.
+
+        let result = await view.paymentAuthorizationViewController(makeAuthorizationController(), didChangeCouponCode: "SAVE20")
+
+        XCTAssertEqual(result.paymentSummaryItems.map(\.label), ["Total", "Balance"])
+        XCTAssertEqual(result.paymentSummaryItems.map(\.amount), [
+            NSDecimalNumber(string: "10.00"),
+            NSDecimalNumber(string: "100.00")
         ])
     }
 }
