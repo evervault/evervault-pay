@@ -88,7 +88,7 @@ publishing {
 
 dependencies {
     val lifecycleVersion = "2.6.1"
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp:5.3.0")
     implementation("com.google.code.gson:gson:2.10.1")
 
     api("com.google.pay.button:compose-pay-button:0.1.3")
