@@ -45,7 +45,8 @@ android {
 
 android {
     namespace = "com.evervault.samplepayapp"
-    compileSdk = 34
+    // com.squareup.okhttp3:okhttp-android requires compiling against API 37+.
+    compileSdk = 37
     // Keep in step with buildToolsVersions in flake.nix.
     buildToolsVersion = "36.0.0"
 

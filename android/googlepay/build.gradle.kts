@@ -17,7 +17,8 @@ version = "android-v1.1.0" // Bump per release
 
 android {
     namespace = "com.evervault.payments"
-    compileSdk = 34
+    // com.squareup.okhttp3:okhttp-android requires compiling against API 37+.
+    compileSdk = 37
     // Keep in step with buildToolsVersions in flake.nix.
     buildToolsVersion = "36.0.0"
 
@@ -88,7 +89,7 @@ publishing {
 
 dependencies {
     val lifecycleVersion = "2.6.1"
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.google.code.gson:gson:2.10.1")
 
     api("com.google.pay.button:compose-pay-button:0.1.3")

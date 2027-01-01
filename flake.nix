@@ -34,7 +34,7 @@
       devShells = forAllSystems ({ pkgs }:
         let
           androidComposition = pkgs.androidenv.composeAndroidPackages {
-            platformVersions = [ "34" ];
+            platformVersions = [ "34" "37" ];
             buildToolsVersions = [ "36.0.0" ];
             includeEmulator = false;
             includeSystemImages = false;
